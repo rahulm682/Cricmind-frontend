@@ -22,7 +22,7 @@ const MatchCard = ({ match }) => {
     const ambiguousScores = [];
 
     match.score.forEach(s => {
-      const inn = s.inning.toLowerCase();
+      const inn = (s.inning || '').toLowerCase();
       // Check if full name or shortname matches
       const match1 = inn.includes(t1Str) || (t1Short && inn.startsWith(t1Short));
       const match2 = inn.includes(t2Str) || (t2Short && inn.startsWith(t2Short));
@@ -87,7 +87,7 @@ const MatchCard = ({ match }) => {
         <div className="flex items-center justify-between gap-3 w-full">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             {team1Img ? (
-              <img src={team1Img} alt={team1} className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 p-0.5 shrink-0" />
+              <img src={team1Img} alt={team1} loading="lazy" className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 p-0.5 shrink-0" />
             ) : (
               <div className="w-8 h-8 shrink-0 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-400">
                 {team1.substring(0, 2).toUpperCase()}
@@ -103,7 +103,7 @@ const MatchCard = ({ match }) => {
         <div className="flex items-center justify-between gap-3 w-full">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             {team2Img ? (
-              <img src={team2Img} alt={team2} className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 p-0.5 shrink-0" />
+              <img src={team2Img} alt={team2} loading="lazy" className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 p-0.5 shrink-0" />
             ) : (
               <div className="w-8 h-8 shrink-0 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-400">
                 {team2.substring(0, 2).toUpperCase()}
@@ -119,11 +119,11 @@ const MatchCard = ({ match }) => {
       </div>
 
       <div className="mt-6 pt-4 border-t border-slate-800 shrink-0">
-        <p className={`text-sm font-medium leading-snug line-clamp-2 ${match.status.toLowerCase().includes('won') ? 'text-emerald-400' : 'text-slate-300'}`}>
-          {match.status}
+        <p className={`text-sm font-medium leading-snug line-clamp-2 ${(match.status || '').toLowerCase().includes('won') ? 'text-emerald-400' : 'text-slate-300'}`}>
+          {match.status || 'Status unavailable'}
         </p>
         <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5 truncate" title={match.venue}>
-          <MapPin size={12} className="shrink-0" /> {match.venue}
+          <MapPin size={12} className="shrink-0" /> {match.venue || 'Venue TBC'}
         </p>
       </div>
     </div>

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Menu, X, ChevronRight } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Menu, X } from 'lucide-react';
 
 const CricketBallIcon = ({ size = 22 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -17,6 +17,20 @@ const CricketBallIcon = ({ size = 22 }) => (
 const MainLayout = ({ sidebarContent, chatContent }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(window.innerWidth > 768);
 
+  // On phones the sidebar is an overlay: close it after the user picks something.
+  const closeOnMobile = useCallback(() => {
+    if (window.innerWidth <= 768) setIsSidebarOpen(false);
+  }, []);
+
+  // Escape closes the overlay.
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closeOnMobile();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeOnMobile]);
+
   return (
     <div className="flex flex-col h-screen bg-slate-950 text-slate-200 font-sans overflow-hidden">
 
@@ -29,7 +43,8 @@ const MainLayout = ({ sidebarContent, chatContent }) => {
           <button
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
             className="p-2 rounded-lg text-slate-400 hover:text-emerald-400 hover:bg-slate-800 border border-transparent hover:border-slate-700 transition-all duration-150"
-            aria-label="Toggle sidebar"
+            aria-label={isSidebarOpen ? 'Close sidebar' : 'Open sidebar'}
+            aria-expanded={isSidebarOpen}
           >
             {isSidebarOpen ? <X size={18} /> : <Menu size={18} />}
           </button>
@@ -72,6 +87,7 @@ const MainLayout = ({ sidebarContent, chatContent }) => {
         )}
 
         <aside
+          aria-label="Sidebar"
           className={`
             absolute md:relative z-40 h-full
             bg-slate-900 
@@ -84,11 +100,11 @@ const MainLayout = ({ sidebarContent, chatContent }) => {
           `}
         >
           <div className="flex-1 overflow-y-auto w-64 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
-            {sidebarContent}
+            {typeof sidebarContent === 'function' ? sidebarContent({ closeOnMobile }) : sidebarContent}
           </div>
         </aside>
 
-        <main className="flex-1 flex flex-col h-full relative min-w-0 bg-slate-950 transition-all duration-300">
+        <main id="main" className="flex-1 flex flex-col h-full relative min-w-0 bg-slate-950 transition-all duration-300">
           <div className="flex-1 overflow-hidden">
             {chatContent}
           </div>

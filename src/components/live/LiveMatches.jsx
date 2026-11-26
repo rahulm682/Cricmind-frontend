@@ -1,7 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { Activity, Loader2, AlertCircle, Clock, Trophy, Radio, RefreshCw, Filter } from 'lucide-react';
+import { Activity, AlertCircle, Clock, Trophy, Radio, RefreshCw, Filter } from 'lucide-react';
 import MatchCard from './MatchCard';
 import { useGetLiveMatchesQuery } from '../../services/cricketApi';
+import { getErrorMessage } from '../../utils/errors';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 
 const getLeagueName = (matchName) => {
   if (!matchName) return 'Other Matches';
@@ -74,6 +76,7 @@ const MatchSkeleton = () => (
 );
 
 const LiveMatches = () => {
+  useDocumentTitle('Live Center');
   const [selectedLeague, setSelectedLeague] = useState('All');
 
   const {
@@ -82,8 +85,12 @@ const LiveMatches = () => {
     isFetching,
     error,
     refetch,
+    fulfilledTimeStamp,
   } = useGetLiveMatchesQuery(undefined, {
     pollingInterval: 60000,
+    skipPollingIfUnfocused: true, // don't burn API quota while the tab is in the background
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
   });
 
   const availableLeagues = useMemo(() => {
@@ -102,6 +109,12 @@ const LiveMatches = () => {
   const pastGames = sortedMatches.filter(m => m.matchEnded);
 
   const isInitialLoading = isLoading && matches.length === 0;
+  // Only replace the page with an error screen if there is nothing to show; otherwise keep the
+  // last good data on screen and show a small banner.
+  const hasBlockingError = !!error && matches.length === 0;
+  const updatedAt = fulfilledTimeStamp
+    ? new Date(fulfilledTimeStamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
 
   return (
     <div className="h-full flex flex-col overflow-y-auto px-4 md:px-8 py-6 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
@@ -120,19 +133,29 @@ const LiveMatches = () => {
             </p>
           </div>
 
-          {!isInitialLoading && !error && (
+          {!isInitialLoading && !hasBlockingError && (
+            <div className="flex items-center gap-3 shrink-0 mt-1">
+              {updatedAt && <span className="text-[11px] text-slate-600">Updated {updatedAt}</span>}
             <button
-              onClick={refetch}
+              onClick={() => refetch()}
               disabled={isFetching}
-              className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-300 bg-slate-900 border border-slate-800 hover:border-slate-700 transition-all duration-150 shrink-0 mt-1 disabled:opacity-50"
+              className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-300 bg-slate-900 border border-slate-800 hover:border-slate-700 transition-all duration-150 shrink-0 disabled:opacity-50"
             >
               <RefreshCw size={13} className={isFetching ? "animate-spin" : ""} />
               Refresh
             </button>
+            </div>
           )}
         </div>
 
-        {!isInitialLoading && !error && availableLeagues.length > 1 && (
+        {!!error && !hasBlockingError && (
+          <div role="alert" className="flex items-center gap-2 px-4 py-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300 text-xs">
+            <AlertCircle size={14} className="shrink-0" />
+            Couldn&apos;t refresh just now. Showing the last scores we have.
+          </div>
+        )}
+
+        {!isInitialLoading && !hasBlockingError && availableLeagues.length > 1 && (
           <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-none">
             <Filter size={16} className="text-slate-500 shrink-0" />
             {availableLeagues.map((league) => (
@@ -163,17 +186,17 @@ const LiveMatches = () => {
               </div>
             </div>
           </div>
-        ) : error ? (
+        ) : hasBlockingError ? (
           <div className="flex flex-col items-center justify-center py-24 text-center bg-slate-900/50 border border-slate-800 rounded-2xl">
             <div className="w-14 h-14 bg-red-500/10 text-red-400 rounded-full flex items-center justify-center mb-5 border border-red-500/20">
               <AlertCircle size={26} />
             </div>
             <h3 className="text-lg font-bold text-slate-300 mb-2">Connection lost</h3>
             <p className="text-slate-500 text-sm max-w-sm mb-6">
-              {error?.data?.error || 'Network error connecting to the match server.'}
+              {getErrorMessage(error, 'Network error connecting to the match server.')}
             </p>
             <button
-              onClick={refetch}
+              onClick={() => refetch()}
               className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-slate-600 transition-all duration-150"
             >
               <RefreshCw size={14} />

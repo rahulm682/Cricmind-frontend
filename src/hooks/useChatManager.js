@@ -1,123 +1,143 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   useAskAiMutation,
+  useDeleteChatMutation,
   useGetChatsQuery,
   useSaveChatMutation,
-  useDeleteChatMutation
 } from '../services/cricketApi';
+import { runChatTurn } from '../utils/chatTurn';
+import {
+  isTempId, mergeChats, replaceChatId, upsertChatFirst,
+} from '../utils/chatUtils';
+import { getErrorMessage } from '../utils/errors';
+import { activeChatStorage } from '../utils/tokenStorage';
 
+/**
+ * Chat state for the "Data Analyst" screen.
+ *
+ * The visible list is derived (see mergeChats): chats touched in this session live in `localChats`
+ * and take precedence over the server copy, so a background refetch can never wipe out a
+ * message that is still being sent. New chats get a temporary id until the server issues the real one.
+ */
 export const useChatManager = () => {
-  const { data: fetchedChats, isLoading: isFetchingChats } = useGetChatsQuery();
-  const [saveChat] = useSaveChatMutation();
+  const {
+    data: serverChats,
+    isLoading: isLoadingChats,
+    refetch,
+  } = useGetChatsQuery(undefined, { refetchOnFocus: true, refetchOnReconnect: true });
+  const [askAiMutation] = useAskAiMutation();
+  const [saveChatMutation] = useSaveChatMutation();
   const [deleteChatMutation] = useDeleteChatMutation();
-  const [askAi, { isLoading: isAiGenerating }] = useAskAiMutation();
 
-  const [chats, setChats] = useState([]);
-
-  const [activeChatId, setActiveChatId] = useState(() => {
-    return localStorage.getItem('cricmind_active_chat') || null;
+  const [localChats, setLocalChats] = useState([]);
+  const [deletedIds, setDeletedIds] = useState(() => new Set());
+  const [activeChatId, setActiveChatIdState] = useState(() => {
+    const stored = activeChatStorage.get();
+    return stored && !isTempId(stored) ? stored : null;
   });
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generatingChatId, setGeneratingChatId] = useState(null);
+  const [notice, setNotice] = useState(null);
 
-  useEffect(() => {
-    if (fetchedChats) {
-      setChats(fetchedChats);
-    }
-  }, [fetchedChats]);
+  const isGeneratingRef = useRef(false);
+  const activeIdRef = useRef(activeChatId);
 
-  useEffect(() => {
-    if (activeChatId) {
-      localStorage.setItem('cricmind_active_chat', activeChatId);
-    } else {
-      localStorage.removeItem('cricmind_active_chat');
-    }
-  }, [activeChatId]);
+  const chats = useMemo(
+    () => mergeChats(localChats, serverChats, deletedIds),
+    [localChats, serverChats, deletedIds],
+  );
 
-  const activeChat = chats.find(c => c.id === activeChatId);
-  const currentMessages = activeChat ? activeChat.messages : [];
+  // If the stored/selected chat no longer exists (deleted elsewhere), behave like "new chat".
+  const activeChat = chats.find((chat) => chat.id === activeChatId) ?? null;
+  const effectiveActiveId = activeChat ? activeChat.id : null;
+  const currentMessages = activeChat?.messages ?? [];
+  const isGeneratingForActiveChat =
+    isGenerating &&
+    generatingChatId !== null &&
+    generatingChatId === effectiveActiveId;
 
-  const handleNewChat = () => {
-    setActiveChatId(null);
-  };
+  const setActive = useCallback((id) => {
+    activeIdRef.current = id;
+    setActiveChatIdState(id);
+    activeChatStorage.set(id && !isTempId(id) ? id : null);
+  }, []);
 
-  const handleDeleteChat = async (chatIdToDelete) => {
-    setChats((prevChats) => prevChats.filter((chat) => chat.id !== chatIdToDelete));
-    if (activeChatId === chatIdToDelete) {
-      setActiveChatId(null);
-    }
+  const showError = useCallback((text) => setNotice({ type: 'error', text }), []);
+  const dismissNotice = useCallback(() => setNotice(null), []);
+
+  const handleNewChat = () => setActive(null);
+
+  const handleDeleteChat = async (chatId) => {
+    setLocalChats((prev) => prev.filter((chat) => chat.id !== chatId));
+    setDeletedIds((prev) => new Set(prev).add(chatId));
+    if (activeIdRef.current === chatId) setActive(null);
+    if (isTempId(chatId)) return; // never saved, nothing to delete on the server
 
     try {
-      await deleteChatMutation(chatIdToDelete).unwrap();
+      await deleteChatMutation(chatId).unwrap();
     } catch (error) {
-      console.error("Failed to delete chat from database", error);
+      // Roll back: un-hide it and re-sync from the server.
+      setDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(chatId);
+        return next;
+      });
+      showError(getErrorMessage(error, "Couldn't delete that chat. Please try again."));
+      refetch();
     }
   };
 
   const handleSendMessage = async (text) => {
-    if (!text.trim() || isAiGenerating) return;
-
-    let currentId = activeChatId;
-    let updatedChats = [...chats];
-    let chatTitle = "";
-
-    if (!currentId) {
-      currentId = Date.now().toString();
-      chatTitle = text.slice(0, 30) + (text.length > 30 ? '...' : '');
-      const newChat = { id: currentId, title: chatTitle, messages: [] };
-      updatedChats = [newChat, ...updatedChats];
-      setActiveChatId(currentId);
-    } else {
-      chatTitle = updatedChats.find(c => c.id === currentId).title;
-    }
-
-    const chatIndex = updatedChats.findIndex(c => c.id === currentId);
-    const newMessagesList = [...updatedChats[chatIndex].messages, { role: 'user', content: text }];
-    updatedChats[chatIndex] = { ...updatedChats[chatIndex], messages: newMessagesList };
-    setChats(updatedChats);
+    if (!text?.trim() || isGeneratingRef.current) return;
+    const chatIdAtStart = activeChat?.id ?? activeIdRef.current;
+    isGeneratingRef.current = true;
+    setIsGenerating(true);
+    setGeneratingChatId(chatIdAtStart);
+    setNotice(null);
 
     try {
-      const response = await askAi({ question: text, history: newMessagesList }).unwrap();
-
-      const finalMessages = [...newMessagesList, {
-        role: 'ai',
-        content: response.answer,
-        chart_config: response.chart_config,
-        sql_used: response.sql_used,
-        cached_via: response.cached_via
-      }];
-
-      setChats(prevChats => prevChats.map(chat => {
-        if (chat.id === currentId) {
-          return { ...chat, messages: finalMessages };
-        }
-        return chat;
-      }));
-
-      await saveChat({
-        id: currentId,
-        title: chatTitle,
-        messages: finalMessages
-      }).unwrap();
-
-    } catch (error) {
-      console.error("AI Generation Failed:", error);
-      setChats(prevChats => prevChats.map(chat => {
-        if (chat.id === currentId) {
-          return { ...chat, messages: [...newMessagesList, { role: 'ai', content: error?.data?.error || "Connection to AI failed." }] };
-        }
-        return chat;
-      }));
+      await runChatTurn({
+        chat: activeChat,
+        text,
+        askAi: (payload) => askAiMutation(payload).unwrap(),
+        saveChat: (payload) => saveChatMutation(payload).unwrap(),
+        handlers: {
+          onUpdate: (chat) => {
+            setLocalChats((prev) => upsertChatFirst(prev, chat));
+            setGeneratingChatId(chat.id);
+            if (activeIdRef.current === chatIdAtStart) {
+              setActive(chat.id);
+            }
+            // setActive(chat.id);
+          },
+          onIdChanged: (from, to) => {
+            setLocalChats((prev) => replaceChatId(prev, from, to));
+            setGeneratingChatId((prev) =>
+              prev === from ? to : prev
+            );
+            if (activeIdRef.current === from) setActive(to);
+          },
+          onSaveFailed: showError,
+        },
+      });
+    } finally {
+      isGeneratingRef.current = false;
+      setIsGenerating(false);
+      setGeneratingChatId(null);
     }
   };
 
   return {
     chats,
-    activeChatId,
+    activeChatId: effectiveActiveId,
     currentMessages,
-    // Show loading spinner if fetching initial DB load OR waiting for AI
-    isLoading: isAiGenerating || isFetchingChats,
-    setActiveChatId,
+    isGenerating: isGeneratingForActiveChat,
+    isLoadingChats,
+    notice,
+    dismissNotice,
+    setActiveChatId: setActive,
     handleNewChat,
     handleSendMessage,
-    handleDeleteChat
+    handleDeleteChat,
   };
 };

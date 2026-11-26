@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Search, Sparkles, ExternalLink, Loader2, Newspaper, AlertCircle, RefreshCw, Rss } from 'lucide-react';
 import { useGetNewsQuery } from '../../services/cricketApi';
+import { getErrorMessage } from '../../utils/errors';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 
 
 const QUICK_TOPICS = ['Cricket', 'IPL', 'India', 'Test Cricket', 'T20 World Cup'];
@@ -54,7 +56,9 @@ const ArticleCard = ({ article, index }) => (
     {article.image_url ? (
       <img
         src={article.image_url}
-        alt={article.title}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
         className="w-full h-40 object-cover border-b border-slate-800 shrink-0"
       />
     ) : (
@@ -88,10 +92,11 @@ const ArticleCard = ({ article, index }) => (
 
 
 const NewsDesk = () => {
+  useDocumentTitle('News Desk');
   const [query, setQuery] = useState('');
   const [activeQuery, setActiveQuery] = useState('cricket');
 
-  const { data: newsData, isLoading, isFetching, error, refetch } = useGetNewsQuery(activeQuery);
+  const { data: newsData, isLoading, isFetching, error } = useGetNewsQuery(activeQuery);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -134,7 +139,9 @@ const NewsDesk = () => {
               <input
                 type="text"
                 value={query}
+                maxLength={100}
                 onChange={(e) => setQuery(e.target.value)}
+                aria-label="Search news"
                 placeholder="Search players, teams, matches..."
                 className="
                   w-full bg-slate-900 border border-slate-800 rounded-lg
@@ -196,9 +203,13 @@ const NewsDesk = () => {
             <div className="w-14 h-14 bg-red-500/10 text-red-400 rounded-full flex items-center justify-center mb-5 border border-red-500/20">
               <AlertCircle size={26} />
             </div>
-            <h3 className="text-lg font-bold text-slate-300 mb-2">Search failed</h3>
+            <h3 className="text-lg font-bold text-slate-300 mb-2">
+              {error?.status === 404 ? 'No stories found' : 'Search failed'}
+            </h3>
             <p className="text-slate-500 text-sm max-w-sm mb-6">
-              {error?.data?.error || 'Network error. Please check your connection to the server.'}
+              {error?.status === 404
+                ? `We couldn't find any cricket news for "${activeQuery}". Try a different search.`
+                : getErrorMessage(error, 'Network error. Please check your connection to the server.')}
             </p>
             <button
               onClick={() => { setActiveQuery('cricket'); setQuery(''); }}
