@@ -1,8 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { Search, User, Target, Activity, Trophy, Loader2, AlertCircle, Zap, Shield, TrendingUp } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Search, User, Target, Activity, Trophy, AlertCircle, Zap, Shield, TrendingUp } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
-import { API_BASE_URL } from '../../config';
-import { useGetPlayerProfileQuery } from '../../services/cricketApi';
+import { useGetPlayerProfileQuery, useSearchPlayersQuery } from '../../services/cricketApi';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { getErrorMessage } from '../../utils/errors';
+
+const DEFAULT_PLAYER = 'MS Dhoni';
 
 
 const StatCard = ({ title, value, subtitle, icon: Icon, accentClass, glowClass }) => (
@@ -58,65 +63,65 @@ const SkeletonGrid = ({ count, cols = 'grid-cols-2 md:grid-cols-4' }) => (
 
 
 const PlayerProfile = () => {
-    const [query, setQuery] = useState('');
-    const [debouncedQuery, setDebouncedQuery] = useState('');
-    const [activePlayer, setActivePlayer] = useState('MS Dhoni');
-    const [suggestions, setSuggestions] = useState([]);
+    // The selected player lives in the URL (/players?name=V%20Kohli) so profiles can be shared and bookmarked.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const activePlayer = searchParams.get('name') || DEFAULT_PLAYER;
+    useDocumentTitle(activePlayer);
+
+    const [query, setQuery] = useState(searchParams.get('name') || '');
     const [showSuggestions, setShowSuggestions] = useState(false);
+    const [highlighted, setHighlighted] = useState(-1);
+    const containerRef = useRef(null);
 
     const { data: playerData, isLoading, error } = useGetPlayerProfileQuery(activePlayer);
 
-    // Debounce search input
+    const debouncedQuery = useDebouncedValue(query.trim(), 300);
+    const canSearch = debouncedQuery.length >= 2 && debouncedQuery.toLowerCase() !== activePlayer.toLowerCase();
+    const { data: found } = useSearchPlayersQuery(debouncedQuery, { skip: !canSearch });
+    const suggestions = canSearch ? found ?? [] : [];
+    const isOpen = showSuggestions && suggestions.length > 0;
+
+    // Close the list when clicking anywhere outside the search box.
     useEffect(() => {
-        const timer = setTimeout(() => setDebouncedQuery(query), 300);
-        return () => clearTimeout(timer);
-    }, [query]);
+        const onPointerDown = (e) => {
+            if (containerRef.current && !containerRef.current.contains(e.target)) setShowSuggestions(false);
+        };
+        document.addEventListener('pointerdown', onPointerDown);
+        return () => document.removeEventListener('pointerdown', onPointerDown);
+    }, []);
+
+    const selectPlayer = (name) => {
+        setQuery(name);
+        setSearchParams({ name });
+        setShowSuggestions(false);
+        setHighlighted(-1);
+    };
 
     const handleInputChange = (e) => {
         setQuery(e.target.value);
-        if (e.target.value.length < 2) {
-            setSuggestions([]);
+        setShowSuggestions(true);
+        setHighlighted(-1);
+    };
+
+    const handleKeyDown = (e) => {
+        if (!isOpen) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setHighlighted((i) => (i + 1) % suggestions.length);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setHighlighted((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+        } else if (e.key === 'Enter' && highlighted >= 0) {
+            e.preventDefault();
+            selectPlayer(suggestions[highlighted]);
+        } else if (e.key === 'Escape') {
             setShowSuggestions(false);
         }
     };
 
-    useEffect(() => {
-        const fetchSuggestions = async () => {
-            if (debouncedQuery.length < 2) return;
-            if (debouncedQuery.toLowerCase() === activePlayer.toLowerCase()) {
-                setShowSuggestions(false);
-                return;
-            }
-            try {
-                const response = await fetch(`${API_BASE_URL}/api/cricket/player-search/?q=${encodeURIComponent(debouncedQuery)}`);
-                if (response.ok) {
-                    const data = await response.json();
-                    setSuggestions(data);
-                    setShowSuggestions(true);
-                }
-            } catch (err) {
-                console.error('Failed to fetch suggestions:', err);
-            }
-        };
-        fetchSuggestions();
-    }, [debouncedQuery, activePlayer]);
-
-    const handleSelectSuggestion = (playerName) => {
-        setQuery(playerName);
-        setActivePlayer(playerName);
-        setShowSuggestions(false);
-        setSuggestions([]);
-    };
-
-    useEffect(() => {
-        const handleClickOutside = () => setShowSuggestions(false);
-        document.addEventListener('click', handleClickOutside);
-        return () => document.removeEventListener('click', handleClickOutside);
-    }, []);
-
     const handleSearch = (e) => {
         e.preventDefault();
-        if (query.trim()) setActivePlayer(query.trim());
+        if (query.trim()) selectPlayer(query.trim());
     };
 
     const battingCards = playerData?.batting ? [
@@ -154,16 +159,26 @@ const PlayerProfile = () => {
                     </div>
 
                     <form
+                        ref={containerRef}
                         onSubmit={handleSearch}
                         className="relative w-full md:w-96"
-                        onClick={(e) => e.stopPropagation()}
+                        role="search"
                     >
                         <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
                         <input
                             type="text"
                             value={query}
+                            maxLength={100}
                             onChange={handleInputChange}
-                            onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
+                            onFocus={() => setShowSuggestions(true)}
+                            onKeyDown={handleKeyDown}
+                            role="combobox"
+                            aria-label="Search players"
+                            aria-expanded={isOpen}
+                            aria-controls="player-suggestions"
+                            aria-autocomplete="list"
+                            aria-activedescendant={highlighted >= 0 ? `player-option-${highlighted}` : undefined}
+                            autoComplete="off"
                             placeholder="Search player (e.g. Kohli, Bumrah)..."
                             className="
                 w-full bg-slate-900 border border-slate-800 rounded-lg
@@ -174,20 +189,28 @@ const PlayerProfile = () => {
                 transition-all duration-200
               "
                         />
-                        <button type="submit" className="hidden" />
+                        <button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
 
-                        {showSuggestions && suggestions.length > 0 && (
-                            <ul className="absolute z-50 w-full mt-2 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl shadow-black/50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+                        {isOpen && (
+                            <ul
+                                id="player-suggestions"
+                                role="listbox"
+                                className="absolute z-50 w-full mt-2 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl shadow-black/50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150"
+                            >
                                 {suggestions.map((name, index) => (
                                     <li
-                                        key={index}
-                                        onClick={() => handleSelectSuggestion(name)}
-                                        className="
+                                        key={name}
+                                        id={`player-option-${index}`}
+                                        role="option"
+                                        aria-selected={highlighted === index}
+                                        onClick={() => selectPlayer(name)}
+                                        onMouseEnter={() => setHighlighted(index)}
+                                        className={`
                       flex items-center gap-2.5 px-4 py-3
-                      text-sm text-slate-300 hover:text-emerald-400 hover:bg-slate-800/80
-                      cursor-pointer transition-colors duration-100
+                      text-sm cursor-pointer transition-colors duration-100
                       border-b border-slate-800 last:border-0
-                    "
+                      ${highlighted === index ? 'text-emerald-400 bg-slate-800/80' : 'text-slate-300 hover:text-emerald-400 hover:bg-slate-800/80'}
+                    `}
                                     >
                                         <User size={13} className="text-slate-600 shrink-0" />
                                         {name}
@@ -210,9 +233,13 @@ const PlayerProfile = () => {
                         <div className="w-14 h-14 bg-red-500/10 text-red-400 rounded-full flex items-center justify-center mb-4 border border-red-500/20">
                             <AlertCircle size={28} />
                         </div>
-                        <h3 className="text-lg font-bold text-slate-300 mb-2">Analysis failed</h3>
+                        <h3 className="text-lg font-bold text-slate-300 mb-2">
+                            {error?.status === 404 ? 'Player not found' : 'Analysis failed'}
+                        </h3>
                         <p className="text-slate-500 text-sm max-w-sm">
-                            {error?.data?.error || 'Network error. Please check your connection.'}
+                            {error?.status === 404
+                                ? `No player matching "${activePlayer}" was found. Try a surname, e.g. "Kohli".`
+                                : getErrorMessage(error, 'Network error. Please check your connection.')}
                         </p>
                     </div>
 

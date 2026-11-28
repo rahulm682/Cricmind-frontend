@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { Table as TableIcon, BarChart3, TrendingUp } from 'lucide-react';
+import { Table as TableIcon, BarChart3, TrendingUp, Download } from 'lucide-react';
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from 'recharts';
+import { toCsv } from '../../utils/csv';
 
 
 const CHART_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#ef4444'];
@@ -77,6 +78,21 @@ const DataVisualizer = ({ config }) => {
 
   const numericalColumns = config.datasets.map(ds => ds.label);
   const chartType = config.chart_type || 'bar';
+
+  const downloadCsv = () => {
+    const csv = toCsv(
+      ['Entity', ...numericalColumns],
+      chartData.map(row => [row.name, ...numericalColumns.map(col => row[col])]),
+    );
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(config.title || 'cricmind-data').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const renderChart = () => {
     if (chartType === 'pie') {
@@ -166,9 +182,19 @@ const DataVisualizer = ({ config }) => {
           </span>
         </div>
 
-        <div className="flex items-center bg-slate-950 rounded-lg p-1 gap-1 border border-slate-800 shrink-0 ml-3">
+        <div className="flex items-center gap-2 shrink-0 ml-3">
+        <button
+          onClick={downloadCsv}
+          aria-label="Download data as CSV"
+          title="Download CSV"
+          className="p-2 rounded-lg text-slate-500 hover:text-emerald-400 hover:bg-slate-800 border border-slate-800 transition-colors"
+        >
+          <Download size={13} />
+        </button>
+        <div className="flex items-center bg-slate-950 rounded-lg p-1 gap-1 border border-slate-800">
           <button
             onClick={() => setView('chart')}
+            aria-pressed={view === 'chart'}
             className={`
               flex items-center gap-1.5 px-2.5 py-1.5 rounded-md
               text-xs font-semibold transition-all duration-150
@@ -183,6 +209,7 @@ const DataVisualizer = ({ config }) => {
           </button>
           <button
             onClick={() => setView('table')}
+            aria-pressed={view === 'table'}
             className={`
               flex items-center gap-1.5 px-2.5 py-1.5 rounded-md
               text-xs font-semibold transition-all duration-150
@@ -195,6 +222,7 @@ const DataVisualizer = ({ config }) => {
             <TableIcon size={12} />
             Table
           </button>
+        </div>
         </div>
       </div>
 
@@ -239,7 +267,7 @@ const DataVisualizer = ({ config }) => {
 
         ) : (
 
-          <div className="h-72 w-full mt-1">
+          <div className="h-72 w-full mt-1" role="img" aria-label={`${chartType} chart: ${config.title || 'data visualisation'}`}>
             <ResponsiveContainer width="100%" height="100%">
               {renderChart()}
             </ResponsiveContainer>

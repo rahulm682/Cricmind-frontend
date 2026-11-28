@@ -1,56 +1,87 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route, useNavigate } from 'react-router-dom';
+import React, { Suspense, lazy } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import MainLayout from './components/layout/MainLayout';
 import Sidebar from './components/layout/Sidebar';
 import ChatView from './components/chat/ChatView';
-import NewsDesk from './components/news/NewsDesk';
-import PlayerProfile from './components/players/PlayerProfile';
-import LiveMatches from './components/live/LiveMatches';
-import { useChatManager } from './hooks/useChatManager';
 import AuthScreen from './components/auth/AuthScreen';
+import ErrorBoundary from './components/common/ErrorBoundary';
+import PageLoader from './components/common/PageLoader';
+import { useChatManager } from './hooks/useChatManager';
+
+// Secondary pages are loaded on demand to keep the first download small (recharts is large).
+const NewsDesk = lazy(() => import('./components/news/NewsDesk'));
+const PlayerProfile = lazy(() => import('./components/players/PlayerProfile'));
+const LiveMatches = lazy(() => import('./components/live/LiveMatches'));
+const AccountPage = lazy(() => import('./components/account/AccountPage'));
 
 function AppContent() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const {
     chats,
     activeChatId,
     currentMessages,
-    isLoading,
+    isGenerating,
+    isLoadingChats,
+    notice,
+    dismissNotice,
     setActiveChatId,
     handleNewChat,
     handleSendMessage,
-    handleDeleteChat
+    handleDeleteChat,
   } = useChatManager();
 
   return (
     <MainLayout
-      sidebarContent={
+      sidebarContent={({ closeOnMobile }) => (
         <Sidebar
           chats={chats}
           activeChatId={activeChatId}
-          onNewChat={handleNewChat}
-          onSelectChat={setActiveChatId}
+          isLoadingChats={isLoadingChats}
+          onNewChat={() => {
+            handleNewChat();
+            navigate('/');
+          }}
+          onSelectChat={(id) => {
+            setActiveChatId(id);
+            navigate('/');
+          }}
           onDeleteChat={handleDeleteChat}
-          onPromptSelect={handleSendMessage}
+          onPromptSelect={(prompt) => {
+            navigate('/');
+            handleSendMessage(prompt);
+          }}
           onNavigate={(path) => navigate(path)}
+          onAfterAction={closeOnMobile}
         />
-      }
+      )}
       chatContent={
-        <Routes>
-          <Route path="/" element={
-            <ChatView
-              messages={currentMessages}
-              isLoading={isLoading}
-              onSendMessage={handleSendMessage}
-            />
-          } />
-
-          <Route path="/news" element={<NewsDesk />} />
-          <Route path="/players" element={<PlayerProfile />} />
-          <Route path="/live" element={<LiveMatches />} />
-        </Routes>
+        // Re-keyed per route so a crashed page recovers when the user navigates away.
+        <ErrorBoundary key={location.pathname}>
+          <Suspense fallback={<PageLoader />}>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <ChatView
+                    messages={currentMessages}
+                    isGenerating={isGenerating}
+                    onSendMessage={handleSendMessage}
+                    notice={notice}
+                    onDismissNotice={dismissNotice}
+                  />
+                }
+              />
+              <Route path="/news" element={<NewsDesk />} />
+              <Route path="/players" element={<PlayerProfile />} />
+              <Route path="/live" element={<LiveMatches />} />
+              <Route path="/account" element={<AccountPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       }
     />
   );
@@ -58,9 +89,5 @@ function AppContent() {
 
 export default function App() {
   const isAuthenticated = useSelector((state) => state.auth.isAuthenticated);
-  return (
-    <Router>
-      {isAuthenticated ? <AppContent /> : <AuthScreen />}
-    </Router>
-  );
+  return <Router>{isAuthenticated ? <AppContent /> : <AuthScreen />}</Router>;
 }
