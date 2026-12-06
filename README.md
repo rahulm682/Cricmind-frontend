@@ -1,7 +1,7 @@
 # Cricmind frontend
 
 React 19 + Vite + Tailwind 4 + Redux Toolkit (RTK Query) client for the
-[Cricmind backend](../Cricmind-backend): an AI cricket analyst (chat → SQL → answers and charts), player
+[Cricmind backend](https://github.com/rahulm682/Cricmind-backend): an AI cricket analyst (chat → SQL → answers and charts), player
 profiles, live scores and news.
 
 ## Run it
